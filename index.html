@@ -4,76 +4,203 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Для тебя 💖</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body {
     width:100%; height:100%; height:100dvh;
     overflow:hidden; background:#000;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    touch-action: none;
   }
   #galaxy {
     position:fixed; top:0; left:0;
     width:100%; height:100%;
     display:block; background:#000;
+    touch-action: none;
   }
   #debug {
     position:fixed; top:10px; left:10px; right:10px;
-    background:rgba(255,0,0,0.85); color:#fff;
+    background:rgba(200,0,0,0.9); color:#fff;
     font:12px/1.4 monospace; padding:10px; border-radius:8px;
     display:none; z-index:99; word-break:break-all;
+  }
+  .popup {
+    position:absolute;
+    background:rgba(255,255,255,0.05);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border:1px solid rgba(255,255,255,0.12);
+    border-radius:14px;
+    padding:16px 20px;
+    max-width:260px;
+    text-align:center;
+    box-shadow:0 4px 20px rgba(0,0,0,0.4);
+    pointer-events:none;
+    opacity:0;
+    transform:translateY(10px);
+    transition: all 0.3s ease;
+    z-index:100;
+  }
+  .popup.show { opacity:1; transform:translateY(0); }
+  .popup-text {
+    font-size:18px; font-weight:600; color:#fff;
+    margin-bottom:8px; line-height:1.3;
+    text-shadow:0 2px 8px rgba(255,220,150,0.3);
+  }
+  .popup-lang {
+    font-size:11px; color:rgba(255,255,255,0.5); font-style:italic;
+  }
+  #hint-text {
+    position:fixed; bottom:20px; left:0; right:0;
+    text-align:center; color:rgba(255,255,255,0.5);
+    font-size:13px; pointer-events:none; z-index:50;
+    font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    line-height:1.4;
   }
 </style>
 </head>
 <body>
 <canvas id="galaxy"></canvas>
 <div id="debug"></div>
+<div id="hint-text">крути пальцем · щипай для зума · тап по точке</div>
+<div id="popup-container"></div>
 
 <script>
-const tg = window.Telegram.WebApp;
-tg.ready();
-tg.expand();
+window.onerror = function(msg, url, line){
+  const d = document.getElementById('debug');
+  d.style.display = 'block';
+  d.textContent = 'ОШИБКА JS: ' + msg + ' (строка ' + line + ')';
+};
 
 const canvas = document.getElementById('galaxy');
-const ctx = canvas.getContext('2d');
-const debugEl = document.getElementById('debug');
+const ctx = canvas.getContext('2d', { alpha: false });
 
 let width=0, height=0, centerX=0, centerY=0, galaxyRadius=0;
 let particles = [];
 let currentRotation = 0;
+let time = 0;
+let activePopup = null;
+let popupTimeout = null;
 
-const PARTICLE_COUNT = 3500;
-const TILT = 45 * Math.PI / 180;
-const SPEED = 0.0004;
+// Управление
+let zoom = 1.0;
+let targetZoom = 1.0;
+let inertiaVelocity = 0;
+const BASE_SPEED = 0.000698; // оборот за 2.30 мин
+const TILT = -45 * Math.PI / 180;
+const cosTilt = Math.cos(TILT);
 
-function colorAt(r){
-  if (r < 0.10) return [255,255,245];   // ядро белое
-  if (r < 0.30) return [255,240,200];   // жёлтое
-  if (r < 0.60) return [210,225,255];   // голубое
-  return [160,190,255];                 // синее
+// Состояние жестов
+let isDragging = false;
+let isPinching = false;
+let dragDistance = 0;
+let lastTouchX = 0;
+let lastTouchY = 0;
+let tapStartX = 0, tapStartY = 0, tapStartTime = 0;
+let pinchStartDist = 0;
+let pinchStartZoom = 1;
+
+const PARTICLE_COUNT = 4000;
+
+const COLOR_BASE = [
+  [255, 250, 220],
+  [255, 220, 150],
+  [240, 180, 120],
+  [200, 140, 160],
+  [160, 100, 180],
+  [120, 80, 200]
+];
+
+function getColorIndex(r){
+  if (r < 0.10) return 0;
+  if (r < 0.25) return 1;
+  if (r < 0.45) return 2;
+  if (r < 0.65) return 3;
+  if (r < 0.80) return 4;
+  return 5;
 }
+
+function getPointColor(distanceRatio, variation){
+  const base = COLOR_BASE[getColorIndex(distanceRatio)];
+  const r = Math.max(0, Math.min(255, base[0] + variation));
+  const g = Math.max(0, Math.min(255, base[1] + variation));
+  const b = Math.max(0, Math.min(255, base[2] + variation));
+  return { r, g, b };
+}
+
+const lovePoints = [
+  { d: 0.10, a: 0.0, text: "Я люблю тебя, Щенок Мей Мей", lang: "Русский", colorVar: 0 },
+  { d: 0.22, a: 1.5, text: "I love you, Puppy Mei Mei", lang: "English", colorVar: 3 },
+  { d: 0.35, a: 3.0, text: "Je t'aime, Chien Mei Mei", lang: "Français", colorVar: -2 },
+  { d: 0.48, a: 4.5, text: "Te amo, Perrito Mei Mei", lang: "Español", colorVar: 4 },
+  { d: 0.60, a: 0.5, text: "Ti amo, Cucciolo Mei Mei", lang: "Italiano", colorVar: -3 },
+  { d: 0.15, a: 2.0, text: "Ich liebe dich, Welpe Mei Mei", lang: "Deutsch", colorVar: 2 },
+  { d: 0.28, a: 3.5, text: "愛してるよ、メイメイ子犬", lang: "日本語", colorVar: -4 },
+  { d: 0.42, a: 5.0, text: "사랑해, 메이메이 강아지", lang: "한국어", colorVar: 5 },
+  { d: 0.55, a: 0.8, text: "Eu te amo, Cachorro Mei Mei", lang: "Português", colorVar: -1 },
+  { d: 0.68, a: 2.3, text: "أحبك، جرو ماي ماي", lang: "العربية", colorVar: 3 },
+  { d: 0.18, a: 3.8, text: "我爱你，梅梅小狗", lang: "中文", colorVar: -2 },
+  { d: 0.32, a: 5.3, text: "मैं तुमसे प्यार करता हूँ, पप्पी मई मई", lang: "हिन्दी", colorVar: 4 },
+  { d: 0.45, a: 1.2, text: "Seni seviyorum, Yavru Mei Mei", lang: "Türkçe", colorVar: -3 },
+  { d: 0.58, a: 2.7, text: "Ik hou van je, Puppy Mei Mei", lang: "Nederlands", colorVar: 1 },
+  { d: 0.70, a: 4.2, text: "Jag älskar dig, Valf Mei Mei", lang: "Svenska", colorVar: -5 },
+  { d: 0.20, a: 5.7, text: "Jeg elsker deg, Valp Mei Mei", lang: "Norsk", colorVar: 2 },
+  { d: 0.33, a: 1.0, text: "Jeg elsker dig, Hvalp Mei Mei", lang: "Dansk", colorVar: -1 },
+  { d: 0.46, a: 2.5, text: "Rakastan sinua, Pentu Mei Mei", lang: "Suomi", colorVar: 3 },
+  { d: 0.62, a: 4.0, text: "Kocham cię, Szczeniak Mei Mei", lang: "Polski", colorVar: -4 },
+  { d: 0.75, a: 5.5, text: "Miluji tě, Štěně Mei Mei", lang: "Čeština", colorVar: 5 },
+  { d: 0.25, a: 0.3, text: "Szeretlek, Kutyus Mei Mei", lang: "Magyar", colorVar: -2 },
+  { d: 0.38, a: 1.8, text: "Te iubesc, Cățeluș Mei Mei", lang: "Română", colorVar: 4 },
+  { d: 0.52, a: 3.3, text: "Σ' αγαπώ, Κουτάβι Mei Mei", lang: "Ελληνικά", colorVar: -3 },
+  { d: 0.65, a: 4.8, text: "אני אוהב אותך, גור Mei Mei", lang: "עברית", colorVar: 1 },
+  { d: 0.78, a: 0.7, text: "ฉันรักคุณ, ลูกหมา Mei Mei", lang: "ไทย", colorVar: -5 },
+  { d: 0.30, a: 2.2, text: "Anh yêu em, Cún Mei Mei", lang: "Tiếng Việt", colorVar: 2 },
+  { d: 0.43, a: 3.7, text: "Aku cinta kamu, Anak Anjing Mei Mei", lang: "Bahasa Indonesia", colorVar: -1 },
+  { d: 0.57, a: 5.2, text: "Saya sayang awak, Anak Anjing Mei Mei", lang: "Malay", colorVar: 3 },
+  { d: 0.72, a: 1.5, text: "Mahal kita, Tuta Mei Mei", lang: "Tagalog", colorVar: -4 },
+  { d: 0.85, a: 3.0, text: "Nakupenda, Mdogo Mei Mei", lang: "Swahili", colorVar: 5 }
+];
+
+lovePoints.forEach(pt => {
+  const c = getPointColor(pt.d, pt.colorVar);
+  pt.r = c.r; pt.g = c.g; pt.b = c.b;
+  pt.coreColor = 'rgba('+c.r+','+c.g+','+c.b+',0.95)';
+  pt.haloColor = 'rgba(255,255,255,0.55)';
+});
 
 function createParticles(){
   particles = [];
-  if (galaxyRadius <= 0) return;        // защита
+  if (galaxyRadius <= 0) return;
+  const TWO_PI = Math.PI * 2;
+  const THREE_PI = Math.PI * 3;
   for (let i=0; i<PARTICLE_COUNT; i++){
     const d = Math.pow(Math.random(), 0.5) * galaxyRadius;
-    const arms = 2;
-    const spiral = (d / galaxyRadius) * Math.PI * 3;
-    const armOff = (i % arms) * (Math.PI*2/arms);
-    const a = spiral + armOff + (Math.random()-0.5)*0.5;
+    let a;
+    if (Math.random() < 0.7) {
+      const spiral = (d / galaxyRadius) * THREE_PI;
+      const armOff = (i % 2) * Math.PI;
+      a = spiral + armOff + (Math.random()-0.5) * 1.5;
+    } else {
+      a = Math.random() * TWO_PI;
+    }
     const sizeRatio = 1 - d/galaxyRadius;
-    const size = (Math.random()*1.2 + 0.6) * (0.6 + sizeRatio*1.8);
+    const size = (Math.random() * 1.5 + 0.5) * (0.4 + sizeRatio * 2.0);
+    const br = Math.random() * 0.6 + 0.4;
+    const colorIdx = getColorIndex(d/galaxyRadius);
+    const base = COLOR_BASE[colorIdx];
     particles.push({
-      d, a, size,
-      br: Math.random()*0.5 + 0.5,
-      c: colorAt(d/galaxyRadius)
+      d, a, size, br,
+      twinkle: Math.random() * TWO_PI,
+      twinkleSpeed: Math.random() * 0.02 + 0.01,
+      coreColor: 'rgba('+base[0]+','+base[1]+','+base[2]+',',
+      glowColor: 'rgba('+base[0]+','+base[1]+','+base[2]+','
     });
   }
 }
 
 function setup(){
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  // берём РЕАЛЬНЫЙ размер canvas на экране
   const rect = canvas.getBoundingClientRect();
   width  = rect.width  || window.innerWidth;
   height = rect.height || window.innerHeight;
@@ -82,65 +209,288 @@ function setup(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
   centerX = width/2;
   centerY = height/2;
-  galaxyRadius = Math.min(width, height) * 0.45;
+  galaxyRadius = Math.min(width, height) * 0.5;
   createParticles();
-
-  // --- АВТОТЕСТ ---
-  if (particles.length === 0 || width === 0 || height === 0) {
-    debugEl.style.display = 'block';
-    debugEl.textContent =
-      'ОШИБКА РЕНДЕРА\n' +
-      'w=' + width + ' h=' + height + '\n' +
-      'radius=' + galaxyRadius + '\n' +
-      'particles=' + particles.length + '\n' +
-      'dpr=' + dpr;
+  if (particles.length === 0 || width === 0 || height === 0){
+    const d = document.getElementById('debug');
+    d.style.display = 'block';
+    d.textContent = 'ПЛОХИЕ РАЗМЕРЫ: w='+width+' h='+height+' r='+galaxyRadius+' p='+particles.length;
   } else {
-    debugEl.style.display = 'none';
+    document.getElementById('debug').style.display = 'none';
   }
 }
+
+// ===== ЖЕСТЫ =====
+
+function getTouchDist(touches){
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.sqrt(dx*dx + dy*dy);
+}
+
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  if (e.touches.length === 1) {
+    isDragging = false;
+    isPinching = false;
+    dragDistance = 0;
+    tapStartX = e.touches[0].clientX;
+    tapStartY = e.touches[0].clientY;
+    lastTouchX = tapStartX;
+    lastTouchY = tapStartY;
+    tapStartTime = Date.now();
+  } else if (e.touches.length === 2) {
+    isPinching = true;
+    isDragging = false;
+    pinchStartDist = getTouchDist(e.touches);
+    pinchStartZoom = zoom;
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  if (e.touches.length === 1 && !isPinching) {
+    const x = e.touches[0].clientX;
+    const y = e.touches[0].clientY;
+    const dx = x - lastTouchX;
+    const dy = y - lastTouchY;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    dragDistance += dist;
+    
+    // Вращение по горизонтальному движению
+    currentRotation += dx * 0.008;
+    inertiaVelocity = dx * 0.008;
+    
+    lastTouchX = x;
+    lastTouchY = y;
+    
+    if (dragDistance > 8) isDragging = true;
+  } else if (e.touches.length === 2) {
+    const dist = getTouchDist(e.touches);
+    targetZoom = pinchStartZoom * (dist / pinchStartDist);
+    targetZoom = Math.max(0.4, Math.min(3.5, targetZoom));
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchend', (e) => {
+  e.preventDefault();
+  if (e.touches.length === 0) {
+    isPinching = false;
+    // Если палец почти не двигался и быстро отпущен — это тап
+    const tapDuration = Date.now() - tapStartTime;
+    if (!isDragging && dragDistance < 10 && tapDuration < 400) {
+      handleTap(tapStartX, tapStartY);
+    }
+  } else if (e.touches.length === 1) {
+    // Вернулись с 2 пальцев к 1 — сбрасываем pinch
+    isPinching = false;
+    lastTouchX = e.touches[0].clientX;
+    lastTouchY = e.touches[0].clientY;
+    dragDistance = 0;
+    isDragging = false;
+  }
+}, { passive: false });
+
+// Мышь (для ПК)
+let mouseDown = false;
+let mouseDragDist = 0;
+let mouseStartX = 0, mouseStartY = 0;
+
+canvas.addEventListener('mousedown', (e) => {
+  mouseDown = true;
+  mouseDragDist = 0;
+  mouseStartX = e.clientX;
+  mouseStartY = e.clientY;
+  lastTouchX = e.clientX;
+});
+
+canvas.addEventListener('mousemove', (e) => {
+  if (!mouseDown) return;
+  const dx = e.clientX - lastTouchX;
+  currentRotation += dx * 0.008;
+  inertiaVelocity = dx * 0.008;
+  mouseDragDist += Math.abs(dx);
+  lastTouchX = e.clientX;
+  if (mouseDragDist > 5) isDragging = true;
+});
+
+canvas.addEventListener('mouseup', (e) => {
+  if (!isDragging && mouseDragDist < 5) {
+    handleTap(e.clientX, e.clientY);
+  }
+  mouseDown = false;
+  isDragging = false;
+});
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  targetZoom += e.deltaY * -0.001;
+  targetZoom = Math.max(0.4, Math.min(3.5, targetZoom));
+}, { passive: false });
+
+// ===== ОБРАБОТКА ТАПА =====
+
+function handleTap(x, y){
+  const rect = canvas.getBoundingClientRect();
+  const cx = x - rect.left;
+  const cy = y - rect.top;
+  
+  for (let i=0; i<lovePoints.length; i++){
+    const pt = lovePoints[i];
+    const a = pt.a + currentRotation;
+    const d = pt.d * galaxyRadius * zoom;
+    const sx = centerX + Math.cos(a) * d;
+    const sy = centerY + Math.sin(a) * d * cosTilt;
+    
+    const dx = cx - sx;
+    const dy = cy - sy;
+    if (dx*dx + dy*dy < 1200) { // 35*35, увеличил радиус для удобства
+      showPopup(pt, sx, sy);
+      return;
+    }
+  }
+  hidePopup();
+}
+
+// ===== ОТРИСОВКА =====
 
 function draw(){
   ctx.fillStyle = '#000';
   ctx.fillRect(0,0,width,height);
-  currentRotation += SPEED;
-
-  const cosT = Math.cos(TILT);
+  
+  // Базовое вращение + инерция
+  currentRotation += BASE_SPEED;
+  inertiaVelocity *= 0.92;
+  if (Math.abs(inertiaVelocity) > 0.00001) {
+    currentRotation += inertiaVelocity;
+  } else {
+    inertiaVelocity = 0;
+  }
+  
+  // Плавный zoom
+  zoom += (targetZoom - zoom) * 0.15;
+  
+  time += 0.016;
+  const effectiveRadius = galaxyRadius * zoom;
+  
+  // Частицы
   for (let i=0; i<particles.length; i++){
     const p = particles[i];
     const a = p.a + currentRotation;
-    const x = Math.cos(a) * p.d;
-    const y = Math.sin(a) * p.d * cosT;
-    const sx = centerX + x;
-    const sy = centerY + y;
-    const alpha = p.br * (1 - p.d/galaxyRadius*0.5);
-    // свечение: большой мягкий круг + яркая точка (дешевле чем shadowBlur)
-    if (p.size > 1.4){
-      ctx.fillStyle = 'rgba('+p.c[0]+','+p.c[1]+','+p.c[2]+','+(alpha*0.25)+')';
-      ctx.beginPath(); ctx.arc(sx,sy,p.size*2.5,0,6.283); ctx.fill();
+    const d = p.d * zoom;
+    const sx = centerX + Math.cos(a) * d;
+    const sy = centerY + Math.sin(a) * d * cosTilt;
+    
+    const twinkle = Math.sin(time * p.twinkleSpeed + p.twinkle) * 0.15 + 0.85;
+    const alpha = p.br * twinkle * (1 - p.d/galaxyRadius*0.4);
+    const alphaStr = alpha.toFixed(2) + ')';
+    
+    if (p.size > 1.2){
+      ctx.fillStyle = p.glowColor + (alpha * 0.2).toFixed(2) + ')';
+      ctx.beginPath();
+      ctx.arc(sx, sy, p.size * 2.5, 0, 6.283);
+      ctx.fill();
     }
-    ctx.fillStyle = 'rgba('+p.c[0]+','+p.c[1]+','+p.c[2]+','+alpha+')';
-    ctx.beginPath(); ctx.arc(sx,sy,p.size,0,6.283); ctx.fill();
+    
+    ctx.fillStyle = p.coreColor + alphaStr;
+    ctx.beginPath();
+    ctx.arc(sx, sy, p.size, 0, 6.283);
+    ctx.fill();
   }
-
-  // яркое ядро
-  const g = ctx.createRadialGradient(centerX,centerY,0,centerX,centerY,galaxyRadius*0.25);
-  g.addColorStop(0,'rgba(255,250,235,0.55)');
-  g.addColorStop(0.4,'rgba(255,240,210,0.18)');
-  g.addColorStop(1,'rgba(255,240,210,0)');
+  
+  // Точки
+  for (let i=0; i<lovePoints.length; i++){
+    const pt = lovePoints[i];
+    const a = pt.a + currentRotation;
+    const d = pt.d * effectiveRadius;
+    const sx = centerX + Math.cos(a) * d;
+    const sy = centerY + Math.sin(a) * d * cosTilt;
+    
+    const pulse = Math.sin(time * 2 + i) * 0.2 + 1;
+    const size = 4 * pulse * Math.sqrt(zoom); // чуть крупнее при зуме
+    
+    ctx.fillStyle = pt.haloColor;
+    ctx.beginPath();
+    ctx.arc(sx, sy, size * 2.2, 0, 6.283);
+    ctx.fill();
+    
+    ctx.fillStyle = pt.coreColor;
+    ctx.beginPath();
+    ctx.arc(sx, sy, size, 0, 6.283);
+    ctx.fill();
+  }
+  
+  // Ядро галактики
+  const coreRadius = effectiveRadius * 0.25;
+  const g = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, coreRadius);
+  g.addColorStop(0, 'rgba(255,240,200,0.7)');
+  g.addColorStop(0.4, 'rgba(255,220,150,0.3)');
+  g.addColorStop(1, 'rgba(255,220,150,0)');
   ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(centerX,centerY,galaxyRadius*0.25,0,6.283); ctx.fill();
-
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, coreRadius, 0, 6.283);
+  ctx.fill();
+  
   requestAnimationFrame(draw);
 }
 
-// запускаем setup несколько раз, чтобы точно поймать финальные размеры после expand()
+// ===== POPUP =====
+
+function showPopup(pt, sx, sy){
+  hidePopup();
+  const container = document.getElementById('popup-container');
+  const popup = document.createElement('div');
+  popup.className = 'popup';
+  popup.innerHTML = '<div class="popup-text">'+pt.text+'</div><div class="popup-lang">'+pt.lang+'</div>';
+  
+  const popupWidth = 260;
+  const popupHeight = 90;
+  let left = sx - popupWidth/2;
+  let top = sy - popupHeight - 15;
+  
+  if (left < 10) left = 10;
+  if (left + popupWidth > width - 10) left = width - popupWidth - 10;
+  if (top < 10) top = sy + 20;
+  
+  popup.style.left = left + 'px';
+  popup.style.top = top + 'px';
+  container.appendChild(popup);
+  activePopup = popup;
+  
+  setTimeout(() => popup.classList.add('show'), 10);
+  popupTimeout = setTimeout(hidePopup, 4000);
+}
+
+function hidePopup(){
+  if (popupTimeout) { clearTimeout(popupTimeout); popupTimeout = null; }
+  if (activePopup) {
+    activePopup.classList.remove('show');
+    const p = activePopup;
+    setTimeout(() => { if (activePopup === p) { p.remove(); activePopup = null; } }, 300);
+  }
+}
+
+// ===== ЗАПУСК =====
+
 setup();
 requestAnimationFrame(draw);
 setTimeout(setup, 100);
 setTimeout(setup, 400);
 setTimeout(setup, 900);
 window.addEventListener('resize', setup);
-tg.onEvent && tg.onEvent('viewportChanged', setup);
+
+function tryTelegram(){
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (!tg) return;
+    tg.ready();
+    tg.expand();
+    if (tg.onEvent) tg.onEvent('viewportChanged', setup);
+  } catch(e){}
+}
+tryTelegram();
+setTimeout(tryTelegram, 300);
+setTimeout(tryTelegram, 800);
 </script>
 </body>
 </html>
