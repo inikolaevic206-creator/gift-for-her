@@ -6,19 +6,13 @@
     <title>Для тебя 💖</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         html, body {
             width: 100%;
             height: 100%;
             overflow: hidden;
             background: #000000;
         }
-
         canvas {
             display: block;
             width: 100%;
@@ -37,69 +31,69 @@
         const canvas = document.getElementById('galaxy');
         const ctx = canvas.getContext('2d');
 
-        let width, height, centerX, centerY;
+        let width, height, centerX, centerY, galaxyRadius;
+        let particles = [];
+        let currentRotation = 0;
 
-        function resize() {
+        // Параметры галактики
+        const PARTICLE_COUNT = 4000;
+        const TILT_ANGLE = 45 * (Math.PI / 180);
+        const ROTATION_SPEED = 0.0004;
+
+        // Инициализация размеров и создание частиц
+        function init() {
             width = canvas.width = window.innerWidth;
             height = canvas.height = window.innerHeight;
             centerX = width / 2;
             centerY = height / 2;
+            galaxyRadius = Math.min(width, height) * 0.4;
+
+            createParticles();
         }
 
-        resize();
-        window.addEventListener('resize', resize);
+        // Создание частиц
+        function createParticles() {
+            particles = [];
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // Расстояние от центра (больше частиц в центре)
+                const distance = Math.pow(Math.random(), 0.5) * galaxyRadius;
 
-        // Параметры галактики
-        const PARTICLE_COUNT = 3000;
-        const GALAXY_RADIUS = Math.min(width, height) * 0.35;
-        const TILT_ANGLE = 45 * (Math.PI / 180); // Наклон 45 градусов
-        const ROTATION_SPEED = 0.0003; // Медленное вращение
+                // Спиральные рукава (2 рукава)
+                const arms = 2;
+                const spiralAngle = (distance / galaxyRadius) * Math.PI * 3;
+                const armOffset = (i % arms) * (Math.PI * 2 / arms);
+                const angle = spiralAngle + armOffset + (Math.random() - 0.5) * 0.4;
 
-        // Создаём частицы
-        const particles = [];
+                // Размер частицы (крупнее в центре)
+                const sizeRatio = 1 - (distance / galaxyRadius);
+                const size = (Math.random() * 1.5 + 0.8) * (0.5 + sizeRatio * 1.5);
 
-        for (let i = 0; i < PARTICLE_COUNT; i++) {
-            // Распределение: больше частиц в центре, меньше на краях
-            const distance = Math.pow(Math.random(), 0.6) * GALAXY_RADIUS;
-            
-            // Спиральная структура (2 рукава)
-            const spiralAngle = (distance / GALAXY_RADIUS) * Math.PI * 4;
-            const randomOffset = (Math.random() - 0.5) * 0.5;
-            const angle = spiralAngle + randomOffset;
-
-            // Случайное отклонение от рукава
-            const scatter = (Math.random() - 0.5) * 0.3;
-
-            particles.push({
-                distance: distance,
-                baseAngle: angle + scatter,
-                size: Math.random() * 1.5 + 0.5,
-                brightness: Math.random() * 0.5 + 0.5,
-                color: getParticleColor(distance)
-            });
-        }
-
-        // Цвет частицы в зависимости от расстояния от центра
-        function getParticleColor(distance) {
-            const ratio = distance / GALAXY_RADIUS;
-            
-            if (ratio < 0.15) {
-                // Центр — ярко-белый с жёлтым оттенком
-                return { r: 255, g: 250, b: 240 };
-            } else if (ratio < 0.4) {
-                // Внутренние рукава — жёлто-белые
-                return { r: 255, g: 240, b: 220 };
-            } else if (ratio < 0.7) {
-                // Средние рукава — голубоватые
-                return { r: 200, g: 220, b: 255 };
-            } else {
-                // Внешние рукава — синие
-                return { r: 150, g: 180, b: 255 };
+                particles.push({
+                    distance: distance,
+                    baseAngle: angle,
+                    size: size,
+                    brightness: Math.random() * 0.6 + 0.4,
+                    color: getParticleColor(distance)
+                });
             }
         }
 
-        let currentRotation = 0;
+        // Цвет частицы
+        function getParticleColor(distance) {
+            const ratio = distance / galaxyRadius;
 
+            if (ratio < 0.1) {
+                return { r: 255, g: 255, b: 240 }; // Ядро — белое
+            } else if (ratio < 0.3) {
+                return { r: 255, g: 245, b: 200 }; // Жёлтое
+            } else if (ratio < 0.6) {
+                return { r: 220, g: 230, b: 255 }; // Голубое
+            } else {
+                return { r: 180, g: 200, b: 255 }; // Синее
+            }
+        }
+
+        // Отрисовка
         function draw() {
             // Чёрный фон
             ctx.fillStyle = '#000000';
@@ -107,44 +101,60 @@
 
             currentRotation += ROTATION_SPEED;
 
-            // Рисуем каждую частицу
-            particles.forEach(particle => {
-                // Вычисляем позицию с учётом вращения
-                const angle = particle.baseAngle + currentRotation;
-                
-                // Позиция в плоскости галактики
-                const x = Math.cos(angle) * particle.distance;
-                const y = Math.sin(angle) * particle.distance;
+            // Рисуем частицы
+            particles.forEach(p => {
+                const angle = p.baseAngle + currentRotation;
 
-                // Применяем наклон (сжимаем по Y)
+                // Позиция в плоскости галактики
+                const x = Math.cos(angle) * p.distance;
+                const y = Math.sin(angle) * p.distance;
+
+                // Наклон 45°
                 const tiltedY = y * Math.cos(TILT_ANGLE);
 
-                // Переносим в центр экрана
+                // На экран
                 const screenX = centerX + x;
                 const screenY = centerY + tiltedY;
 
-                // Проверяем, что частица в пределах экрана
-                if (screenX >= 0 && screenX <= width && screenY >= 0 && screenY <= height) {
-                    // Рисуем частицу
-                    const alpha = particle.brightness * (1 - particle.distance / GALAXY_RADIUS * 0.5);
-                    ctx.fillStyle = `rgba(${particle.color.r}, ${particle.color.g}, ${particle.color.b}, ${alpha})`;
-                    ctx.beginPath();
-                    ctx.arc(screenX, screenY, particle.size, 0, Math.PI * 2);
-                    ctx.fill();
+                // Прозрачность (дальше = тусклее)
+                const alpha = p.brightness * (1 - p.distance / galaxyRadius * 0.6);
+
+                // Свечение для крупных частиц
+                if (p.size > 1.5) {
+                    ctx.shadowBlur = 8;
+                    ctx.shadowColor = `rgba(${p.color.r}, ${p.color.g}, ${p.color.b}, 0.6)`;
+                } else {
+                    ctx.shadowBlur = 0;
                 }
+
+                ctx.fillStyle = `rgba(${p.color.r}, ${p.color.g}, ${p.color.b}, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(screenX, screenY, p.size, 0, Math.PI * 2);
+                ctx.fill();
             });
 
-            // Добавляем яркое ядро в центре
-            const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, GALAXY_RADIUS * 0.2);
-            gradient.addColorStop(0, 'rgba(255, 250, 240, 0.3)');
-            gradient.addColorStop(1, 'rgba(255, 250, 240, 0)');
-            ctx.fillStyle = gradient;
+            // Сброс свечения
+            ctx.shadowBlur = 0;
+
+            // Яркое ядро в центре
+            const coreGradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, galaxyRadius * 0.15);
+            coreGradient.addColorStop(0, 'rgba(255, 250, 230, 0.4)');
+            coreGradient.addColorStop(0.5, 'rgba(255, 240, 200, 0.1)');
+            coreGradient.addColorStop(1, 'rgba(255, 240, 200, 0)');
+            ctx.fillStyle = coreGradient;
             ctx.fillRect(0, 0, width, height);
 
             requestAnimationFrame(draw);
         }
 
+        // Запуск
+        init();
         draw();
+
+        // Пересоздаём при изменении размера (поворот телефона и т.д.)
+        window.addEventListener('resize', () => {
+            init();
+        });
     </script>
 </body>
 </html>
