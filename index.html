@@ -3,28 +3,216 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Для тебя</title>
+<title>Цифровой портрет</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  * { margin:0; padding:0; box-sizing:border-box; }
   html, body {
-    width: 100%; height: 100%; height: 100dvh;
-    background: #000;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    overflow: hidden;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    width:100%; height:100%; height:100dvh;
+    background:#000;
+    color:#fff;
+    font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
   }
-  .text {
-    font-size: 22vw;
-    font-weight: 900;
-    color: #ffffff;
-    text-align: center;
-    user-select: none;
+  #header {
+    padding:16px;
+    text-align:center;
+    flex-shrink:0;
+  }
+  #header h1 {
+    font-size:20px;
+    font-weight:700;
+    background:linear-gradient(135deg, #ff6b9d, #c06cda);
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
+    margin-bottom:4px;
+  }
+  #header p {
+    font-size:12px;
+    color:rgba(255,255,255,0.5);
+  }
+  #canvas-wrap {
+    flex:1;
+    width:100%;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:10px;
+    min-height:0;
+  }
+  #canvas {
+    max-width:100%;
+    max-height:100%;
+    border-radius:8px;
+    background:#000;
+    image-rendering:pixelated;
+  }
+  #controls {
+    padding:12px;
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+    justify-content:center;
+    flex-shrink:0;
+  }
+  #controls button, #controls label {
+    padding:10px 14px;
+    background:rgba(255,255,255,0.08);
+    border:1px solid rgba(255,255,255,0.15);
+    border-radius:10px;
+    color:#fff;
+    font-size:13px;
+    cursor:pointer;
+    transition:all 0.2s;
+    font-family:inherit;
+  }
+  #controls button:active, #controls label:active {
+    background:rgba(255,255,255,0.2);
+    transform:scale(0.95);
+  }
+  #file-input { display:none; }
+  #placeholder {
+    text-align:center;
+    color:rgba(255,255,255,0.4);
+    font-size:14px;
+    padding:40px 20px;
+  }
+  #placeholder .icon {
+    font-size:48px;
+    margin-bottom:12px;
   }
 </style>
 </head>
 <body>
-  <div class="text">Хуй</div>
+
+<div id="header">
+  <h1>Цифровой портрет</h1>
+  <p>фото из цифр 0-9</p>
+</div>
+
+<div id="canvas-wrap">
+  <div id="placeholder">
+    <div class="icon">📷</div>
+    <div>Нажми «Загрузить фото» внизу</div>
+  </div>
+  <canvas id="canvas" style="display:none;"></canvas>
+</div>
+
+<div id="controls">
+  <label for="file-input">📷 Загрузить</label>
+  <input type="file" id="file-input" accept="image/*">
+  <button onclick="changeDensity(-1)">− Детали</button>
+  <button onclick="changeDensity(1)">+ Детали</button>
+  <button onclick="toggleColor()">🎨 Цвет/ЧБ</button>
+  <button onclick="download()">💾 Скачать</button>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+const fileInput = document.getElementById('file-input');
+const placeholder = document.getElementById('placeholder');
+
+let img = null;
+let density = 7;
+let isColor = true;
+const chars = '0123456789';
+
+fileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    img = new Image();
+    img.onload = () => {
+      placeholder.style.display = 'none';
+      canvas.style.display = 'block';
+      render();
+    };
+    img.src = event.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+function render() {
+  if (!img) return;
+  
+  const wrap = document.getElementById('canvas-wrap');
+  const maxW = wrap.clientWidth - 20;
+  const maxH = wrap.clientHeight - 20;
+  
+  const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+  const w = Math.floor(img.width * scale);
+  const h = Math.floor(img.height * scale);
+  
+  canvas.width = w;
+  canvas.height = h;
+  
+  // Временный canvas для чтения пикселей
+  const tmp = document.createElement('canvas');
+  tmp.width = w;
+  tmp.height = h;
+  const tctx = tmp.getContext('2d', { alpha: false });
+  tctx.drawImage(img, 0, 0, w, h);
+  const data = tctx.getImageData(0, 0, w, h).data;
+  
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  
+  const cols = Math.floor(w / density);
+  const rows = Math.floor(h / density);
+  
+  ctx.font = `bold ${density}px monospace`;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const px = x * density + Math.floor(density/2);
+      const py = y * density + Math.floor(density/2);
+      const idx = (py * w + px) * 4;
+      
+      const r = data[idx];
+      const g = data[idx+1];
+      const b = data[idx+2];
+      const brightness = (r * 0.299 + g * 0.587 + b * 0.114);
+      
+      const charIdx = Math.floor((brightness / 255) * (chars.length - 1));
+      const char = chars[charIdx];
+      
+      if (isColor) {
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+      } else {
+        const gray = Math.floor(brightness);
+        ctx.fillStyle = `rgb(${gray},${gray},${gray})`;
+      }
+      
+      ctx.fillText(char, x * density, y * density);
+    }
+  }
+}
+
+function changeDensity(dir) {
+  density = Math.max(4, Math.min(16, density + dir * 2));
+  if (img) render();
+}
+
+function toggleColor() {
+  isColor = !isColor;
+  if (img) render();
+}
+
+function download() {
+  if (!img) return;
+  const link = document.createElement('a');
+  link.download = 'digital-portrait.png';
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}
+
+window.addEventListener('resize', () => { if (img) render(); });
+</script>
 </body>
 </html>
